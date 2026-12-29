@@ -1,0 +1,37 @@
+name: Windows desktop launch
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  launch:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - name: Download, verify and launch the published Windows app
+        shell: pwsh
+        run: |
+          $base = 'https://github.com/sm131207/Auction-Arena-Downloads/releases/latest/download'
+          $zip = 'Auction-Arena-Windows-x64.zip'
+          Invoke-WebRequest "$base/$zip" -OutFile $zip
+          Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if (!(Select-String -Path SHA256SUMS.txt -SimpleMatch "$sha  $zip")) { throw 'Checksum failed' }
+          Expand-Archive $zip -DestinationPath package
+          $app = Start-Process -FilePath '.\package\Auction Arena\Auction Arena.exe' -PassThru
+          try {
+            $url = 'http://127.0.0.1:3876'
+            for ($i=0; $i -lt 25; $i++) {
+              if ($app.HasExited) { throw 'Launcher exited early' }
+              try { $pageResponse = Invoke-WebRequest "$url/index.html" -TimeoutSec 2; break } catch { Write-Host $_.Exception.Message; Start-Sleep 1 }
+            }
+            if ($pageResponse.StatusCode -ne 200) { throw 'Home did not start' }
+            $node = Get-Process node | Where-Object { $_.Path -like '*\Auction Arena\Game\node.exe' }
+            if (!$node) { throw 'Bundled runtime not found' }
+            foreach ($file in 'auction.html','host.html','join.html','vendor/three.min.js','assets/hand.glb') {
+              if ((Invoke-WebRequest "$url/$file").StatusCode -ne 200) { throw $file }
+            }
+            Write-Host 'Desktop launcher, embedded runtime, host, phone and 3D resources passed.'
+          } finally { if (!$app.HasExited) { Stop-Process -Id $app.Id } }
